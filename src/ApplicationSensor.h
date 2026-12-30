@@ -3,9 +3,6 @@
 
 #include <Arduino.h>
 #include <WiFiEspAT.h>
-#ifdef THINGSPEAK_SENSOR
-    #include "ThingSpeak.h"
-#endif
 #ifdef CANADIAN_TIDES
     #include "CanadianHyrdographicInfo.h"
 #endif

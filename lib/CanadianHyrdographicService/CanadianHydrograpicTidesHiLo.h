@@ -32,6 +32,7 @@
 typedef struct CanadianHydrograpicTidesHiLoData {
     bool isMetric = true;
     char eventDate[24] = "Unknown";
+    // date and time are UTC
     uint16_t year = 0;
     uint8_t month = 0;
     uint8_t day = 0;

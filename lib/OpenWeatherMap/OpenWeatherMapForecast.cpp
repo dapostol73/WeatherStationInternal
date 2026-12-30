@@ -38,7 +38,7 @@ bool OpenWeatherMapForecast::updateForecastsById(OpenWeatherMapForecastData *dat
   return doUpdate(data, buildPath(appId, "id=" + locationId));
 }
 
-/// @brief example data/2.5/forecast?id=6090785&appid=6ef72f6a0b2b7849e74ac530ce47d067&units=metric&lang=en&cnt=32
+/// @brief example data/2.5/forecast?id=6090785&appid=YOUR_APP_ID&units=metric&lang=en&cnt=32
 /// @param appId 
 /// @param locationParameter 
 /// @return 
@@ -72,6 +72,8 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
   WiFiClient client;
   if(client.connect(host.c_str(), port)) {
     bool isBody = false;
+    uint8_t statusPosition = 0;
+    uint16_t statusCode = 0;
     uint8_t eof = 0;
     char c;
     Serial.println(F("[HTTP] connected, now GETting data"));
@@ -97,10 +99,18 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
         continue;
       }
       c = client.read();
+      eof = 0;
+      // The reply starts with "HTTP/1.1 200 OK", the code is characters 9 to 11
+      if (statusPosition < 12) {
+        if (statusPosition >= 9 && c >= '0' && c <= '9') {
+          statusCode = statusCode * 10 + (c - '0');
+        }
+        statusPosition++;
+      }
       if (c == '{' || c == '[') {
         isBody = true;
       }
-      if (isBody) {
+      if (isBody && statusCode == 200) {
         parser.parse(c);
       }
       // give WiFi and TCP/IP libraries a chance to handle pending events
@@ -110,6 +120,12 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
     client.stop();
     client.flush();
     parser.reset();
+
+    if (statusCode != 200 || !(currentForecast >= maxForecasts)) {
+      Serial.print(F("[HTTP] incomplete response, status "));
+      Serial.println(statusCode);
+      success = false;
+    }
   } else {
     Serial.println(F("[HTTP] failed to connect to host"));
     success = false;
@@ -201,15 +217,15 @@ void OpenWeatherMapForecast::value(String value) {
 
     //   "main":"Clouds",String main;
     if (currentKey == F("main")) {
-      strcpy(data[currentForecast].main, value.c_str());
+      strlcpy(data[currentForecast].main, value.c_str(), sizeof(data[currentForecast].main));
     }
     //   "description":"scattered clouds",String description;
     if (currentKey == F("description")) {
-      strcpy(data[currentForecast].description, toPascalCase(value).c_str());
+      strlcpy(data[currentForecast].description, toPascalCase(value).c_str(), sizeof(data[currentForecast].description));
     }
     //   "icon":"03d" String icon; String iconMeteoCon;
     if (currentKey == F("icon")) {
-      strcpy(data[currentForecast].icon, value.c_str());
+      strlcpy(data[currentForecast].icon, value.c_str(), sizeof(data[currentForecast].icon));
     }
   }
   /*

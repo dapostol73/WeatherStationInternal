@@ -8,6 +8,11 @@ HTTPTimeClient::HTTPTimeClient(const char* server, uint16_t port) {
     this->updateInterval = 60000; // default 60s
 }
 
+unsigned long HTTPTimeClient::getEpochTime() const {
+    // Add the time since the last update. Unsigned subtraction is safe across millis() rollover.
+    return isTimeSet() ? epochTime + (millis() - lastUpdate) / 1000UL : 0;
+}
+
 bool HTTPTimeClient::update() {
     // Prevent too frequent updates
     if (millis() - lastUpdate < updateInterval && this->lastUpdate != 0) {
@@ -61,8 +66,8 @@ bool HTTPTimeClient::forceUpdate() {
         lastUpdate = millis();
         return true;
     } else {
+        // keep the last good time, it is still advancing
         Serial.println(F("Failed to parse time"));
-        lastUpdate = 0;
         return false;
     }
 }
@@ -98,7 +103,11 @@ bool HTTPTimeClient::parseFileTime(String response)
         return false;
     }
 
-    epochTime = dateToEpoch(year, month, day, hour, minute, second);
+    unsigned long epoch = dateToEpoch(year, month, day, hour, minute, second);
+    if (epoch == 0)
+        return false;
+
+    epochTime = epoch;
     return true;
 }
 

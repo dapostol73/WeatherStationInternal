@@ -53,6 +53,7 @@ bool OpenWeatherMapCurrent::doUpdate(OpenWeatherMapCurrentData *data, String pat
   unsigned long lostTest = 10000UL;
   unsigned long lost_do = millis();
   this->weatherItemCounter = 0;
+  this->received = false;
   this->data = data;
   this->data->isMetric = isMetric();
   JsonStreamingParser parser;
@@ -64,6 +65,8 @@ bool OpenWeatherMapCurrent::doUpdate(OpenWeatherMapCurrentData *data, String pat
   WiFiClient client;
   if(client.connect(host, port)) {
     bool isBody = false;
+    uint8_t statusPosition = 0;
+    uint16_t statusCode = 0;
     uint8_t eof = 0;
     char c;
     Serial.println(F("[HTTP] connected, now GETting data"));
@@ -89,10 +92,18 @@ bool OpenWeatherMapCurrent::doUpdate(OpenWeatherMapCurrentData *data, String pat
         continue;
       }
       c = client.read();
+      eof = 0;
+      // The reply starts with "HTTP/1.1 200 OK", the code is characters 9 to 11
+      if (statusPosition < 12) {
+        if (statusPosition >= 9 && c >= '0' && c <= '9') {
+          statusCode = statusCode * 10 + (c - '0');
+        }
+        statusPosition++;
+      }
       if (c == '{' || c == '[') {
         isBody = true;
       }
-      if (isBody) {
+      if (isBody && statusCode == 200) {
         parser.parse(c);
       }
       // give WiFi and TCP/IP libraries a chance to handle pending events
@@ -102,6 +113,12 @@ bool OpenWeatherMapCurrent::doUpdate(OpenWeatherMapCurrentData *data, String pat
     client.stop();
     client.flush();
     parser.reset();
+
+    if (statusCode != 200 || !(received)) {
+      Serial.print(F("[HTTP] incomplete response, status "));
+      Serial.println(statusCode);
+      success = false;
+    }
   } else {
     Serial.println(F("[HTTP] failed to connect to host"));
     success = false;
@@ -154,16 +171,16 @@ void OpenWeatherMapCurrent::value(String value) {
     }
     // "main": "Rain", String main;
     if (currentKey == F("main")) {
-      strcpy(this->data->main, value.c_str());
+      strlcpy(this->data->main, value.c_str(), sizeof(this->data->main));
     }
     // "description": "shower rain", String description;
     if (currentKey == F("description")) {
-      strcpy(this->data->description, toPascalCase(value).c_str());
+      strlcpy(this->data->description, toPascalCase(value).c_str(), sizeof(this->data->description));
     }
     // "icon": "09d" String icon;
    //String iconMeteoCon;
     if (currentKey == F("icon")) {
-      strcpy(this->data->icon, value.c_str());
+      strlcpy(this->data->icon, value.c_str(), sizeof(this->data->icon));
     }
 
   }
@@ -207,10 +224,12 @@ void OpenWeatherMapCurrent::value(String value) {
   // "dt": 1527015000, uint64_t observationTime;
   if (currentKey == F("dt")) {
     this->data->observationTime = value.toInt();
+    // sent after the weather, temperature and wind values
+    this->received = true;
   }
   // "country": "CH", String country;
   if (currentKey == F("country")) {
-    strcpy(this->data->country, value.c_str());
+    strlcpy(this->data->country, value.c_str(), sizeof(this->data->country));
   }
   // "sunrise": 1526960448, uint32_t sunrise;
   if (currentKey == F("sunrise")) {
@@ -222,7 +241,7 @@ void OpenWeatherMapCurrent::value(String value) {
   }
   // "name": "Zurich", String cityName;
   if (currentKey == F("name")) {
-    strcpy(this->data->cityName, value.c_str());
+    strlcpy(this->data->cityName, value.c_str(), sizeof(this->data->cityName));
   }
 }
 

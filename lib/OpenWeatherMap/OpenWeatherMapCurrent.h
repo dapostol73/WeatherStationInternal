@@ -77,6 +77,7 @@ class OpenWeatherMapCurrent : public JsonListener {
     String currentParent;
     OpenWeatherMapCurrentData *data;
     uint8_t weatherItemCounter = 0;
+    bool received = false;
     boolean metric = true;
     String language;
 

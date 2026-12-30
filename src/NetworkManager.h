@@ -5,16 +5,13 @@
 
 #include "ApplicationSettings.h"
 
-#ifdef HAVE_SERIAL1
-#include "SoftwareSerial.h"
-SoftwareSerial Serial1(6, 7) //RX, TX
-#endif
-
 //#define RESET_ESPAT_MODULE
 
 class NetworkManager
 {
     private:
+        bool findStrongestAccessPoint(const char* ssid, uint8_t* bssid);
+        bool joinAccessPoint(const WiFiConnection &wiFiConnection, const uint8_t* bssid);
 
     public:
         NetworkManager();

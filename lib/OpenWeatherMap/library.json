@@ -1,7 +1,7 @@
 {
-  "name": "CanadianHyrdographicService",
-  "keywords": "embedded, display, oled",
-  "description": "A WiFi connected information display",
+  "name": "OpenWeatherMap",
+  "keywords": "weather, forecast, client",
+  "description": "A library to retrieve current weather and forecasts from OpenWeatherMap.",
   "frameworks": "arduino",
   "version": "0.0.0"
 }

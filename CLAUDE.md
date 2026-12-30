@@ -2,7 +2,7 @@
 
 Indoor weather station firmware: Arduino Mega 2560 (8 KB RAM, 256 KB flash), a parallel TFT with
 touch, and an ESP8266 running AT firmware on `Serial3` for WiFi. C++ on the Arduino framework, built
-with PlatformIO. There are currently no tests and no CI.
+with PlatformIO. There is no CI.
 
 ## Build
 
@@ -11,12 +11,14 @@ pio run -e mega_nt35510              # default environment
 pio run -e mega_ili9488
 pio run -e mega_nt35510 -t upload    # needs the board
 pio device monitor                   # 115200 baud, needs SERIAL_LOGGING
+pio test -e native                   # unit tests on the PC, needs GCC on the PATH
 ```
 
 - `src/UserSettings.h` is required and gitignored. Copy `src/UserSettings.Example.h` and fill it in.
   Never commit it, and never paste real keys into comments or tests.
 - To log over serial, uncomment `-D SERIAL_LOGGING` in the environment's existing `build_flags`.
-- `upload_port = COM[7]` is a valid PlatformIO pattern, but it is specific to one machine.
+- VS Code installs `pio` in `~/.platformio/penv/Scripts`, which may not be on the PATH.
+- `upload_port = COM[3]` is a valid PlatformIO pattern, but it is specific to one machine.
 
 | | `mega_nt35510` | `mega_ili9488` |
 |---|---|---|
@@ -40,11 +42,15 @@ Flag rules, none of which the code enforces yet:
 - `src/DisplayControl.*`: drawing primitives, text alignment, progress bar, frame carousel.
 - `src/DisplayWeather.*`: weather icons and every screen layout. Each layout is written twice, under
   `#ifdef DISPLAY_ILI9488` / `#else`; change both.
-- `src/NetworkManager.*`: ESP AT setup, picks the strongest known SSID, connects.
-- `src/ApplicationHelper.*`: touch zones, clock and time zone.
+- `src/NetworkManager.*`: ESP AT setup, picks the strongest known SSID, then joins the strongest access
+  point with that SSID. Do not pass a `bssid` to `WiFi.begin()`: WiFiEspAT 2.0.0 formats it wrongly.
+- `src/ApplicationHelper.*`: touch zones, clock, time zone, and calculations with no Arduino dependency
+  (outside `#ifdef ARDUINO`), which `test/test_logic` runs on the PC. Put new calculations there.
 - `src/ApplicationSensor.*`: indoor sensors with calibration offsets, ThingSpeak reads.
 - `lib/OpenWeatherMap`, `lib/CanadianHyrdographicService`: streaming JSON clients.
 - `lib/HTTPTimeClient`: gets the time from an HTTP `Date` header.
+- `OpenWeatherMap`, `CanadianHyrdographicService` and `HTTPTimeClient` must stay independent: do not
+  include `src/` headers or each other. The HTTP status check is repeated in each client on purpose.
 - `lib/LCDWIKI_TOUCH`: vendored touch driver; per-display calibration is in `cali_para.h`.
 
 Flow: a timer or touch sets an `update*` flag, `updateData()` fetches (blocking) into global structs,
@@ -52,9 +58,12 @@ and frame callbacks draw from those structs. Frames redraw only when the carouse
 
 ## Conventions and traps
 
-- `now()` returns **local** time. API timestamps (`dt`, `eventDate`) are **UTC**. Convert before
-  comparing or displaying them.
+- `now()` returns **local** time. API timestamps (`dt`, `eventDate`) and the `*_FORECAST_HOURS` lists
+  are **UTC**. Compare with `utcNow()`, display with `toLocalTime()`.
+- A failed fetch keeps the old data and is retried after `FAILED_RETRY_SECS`. Fetches wait for WiFi.
 - On AVR, `int` is 16 bits and `long` is 32. Widen before multiplying.
+- WiFiEspAT `available()` only counts the current 64 byte piece. Never wait for it to reach a length; read
+  until done with a timeout. The ThingSpeak library does wait, and fails with -304, so it is not used.
 - RAM is tight. Keep strings in flash (`F()`, `PSTR`, `PROGMEM`), avoid new `String` copies, and
   compare RAM/flash figures from `pio run` before and after a change.
 - Use `snprintf`/`strlcpy` for anything that comes from the network.
@@ -65,82 +74,40 @@ and frame callbacks draw from those structs. Frames redraw only when the carouse
 
 # Improvement plan
 
-Written 2026-12-28 against commit `eda5efd`; line numbers refer to that commit. The bugs were found by
-reading the code. None has been reproduced on a device, and the project was not compiled, because
-PlatformIO was not installed on the machine. Delete items as they are finished.
+Delete items as they are finished.
 
 ## Phase 0: baseline
 
-- [ ] **Revoke the OpenWeatherMap key** in the comment at `OpenWeatherMapForecast.cpp:41`, if it is
-      real, then remove the comment. It is in git history, so deleting the line is not enough.
-- [ ] Install PlatformIO, build both environments, and record RAM/flash use here.
+- [ ] **Revoke the OpenWeatherMap key** that used to be in a comment in `OpenWeatherMapForecast.cpp`, if
+      it is real. The comment is gone but the key is still in git history.
 - [ ] Pin the `atmelavr` platform version so builds are repeatable.
+
+Size on 2026-12-29, without serial logging:
+
+| | RAM (of 8192) | Flash (of 253952) |
+|---|---|---|
+| `mega_nt35510` | 3728 | 101376 |
+| `mega_ili9488` | 4389 | 108340 |
 
 ## Phase 1: bugs
 
-Write a failing test first wherever Phase 2 makes that possible.
+The bugs from the first review were fixed on 2026-12-28. Still to check on a device:
+- [ ] Forecast and tide times match local time; the clock stays right between refreshes (ILI9488).
+- [ ] West winds, thermometer colours and the faded parts of the snow icon look right.
+- [ ] Status letters stay green with a valid key, turn red with a bad one, and recover by themselves.
+- [ ] The frame carousel pace. Slow draws and fetches now count towards the 30 s per frame.
 
-High: wrong data on screen, or memory corruption
-- [ ] **Clock jumps backwards** (`HTTP_TIME_CLIENT` only). `HTTPTimeClient::getEpochTime()` returns the
-      last fetched value without adding elapsed time, and `updateSystemTime()` passes it to `setTime()`
-      on every refresh. A refresh 23 minutes after a fetch sets the clock back 23 minutes. Return
-      `epochTime + (millis() - lastUpdate) / 1000`. May explain the TODO at `ApplicationHelper.cpp:160`.
-- [ ] **Out-of-bounds read** at `main.cpp:473`. `i < HOURLY_MAX_FORECASTS || !found` never stops at the
-      end of the array; it should be `&&`. Reachable after a failed fetch. Also skip the slot rotation
-      entirely when the fetch failed.
-- [ ] **West is missing from `WIND_DIR`** (`DisplayWeather.h:89`). `WD13` was left out, so W shows as
-      WNW, WNW as NW, NW as NNW, and NNW reads a null pointer.
-- [ ] **UTC used as local time.** Forecast headers (`DisplayWeather.cpp:814-825`) and tide times
-      (`:868-873`) print UTC hours. `main.cpp:466` compares local `now()` with a UTC timestamp, and
-      `main.cpp:419` formats local time with a `Z` suffix for the tide query. Keep a UTC clock and
-      convert only for display.
-- [ ] **Failed requests count as success.** The clients never check the HTTP status or whether any data
-      was parsed, so a 401 or an empty reply shows green.
-- [ ] **Tide height overflow.** `height[6]` (`DisplayWeather.cpp:875`) is too small for `10.00m` or
-      `-0.50m`. Tides over 10 m do occur in the Bay of Fundy.
-
-Medium
-- [ ] Tides are missing from the update condition at `main.cpp:357-359`, so they wait for another
-      refresh. On reconnect, `main.cpp:349` sets `tidesHiLoUpdated` where it should set `updateTidesHiLo`.
-- [ ] Update flags are cleared even when a fetch fails, so the next try is 23 to 125 minutes away. Add a
-      short retry with backoff. `updateSuccessed` is stored but never read.
-- [ ] Fetches still run while WiFi is down, until the 5-minute reconnect check. Gate on the connection.
-- [ ] Noon and midnight tides print as `0:xx` (`hour % 12`, `DisplayWeather.cpp:871`).
-- [ ] `TEMP_HOT_COLOR` is unreachable in metric (`:512-519`; test `> 26` before `> 16`). In imperial,
-      the `temperature > 65` guard (`:524`) skips the cold and cool colours.
-- [ ] The SHT3x reader sets `IsUpdated = true` even when the reading is NaN (`ApplicationSensor.cpp:153`).
-      In the BME280 and DHT readers a later good value hides an earlier failure. Humidity offsets can
-      exceed 100%, so clamp.
-- [ ] Unbounded `strcpy` from JSON into `icon[4]`, `main[16]`, `description[32]`, `cityName[32]` and
-      others. Long or translated text overflows. `ssidInfo[34]` overflows for SSIDs over 22 characters.
-- [ ] `colorLerp` takes `int8_t alpha` for 0-255 values and overflows 16-bit `int`. Changing only the
-      parameter type makes the overflow worse; use `uint8_t` with `uint16_t` maths.
-
-Low
-- [ ] `sprintf_P` uses `header` as both source and destination (`DisplayWeather.cpp:821`).
-- [ ] `DisplayControl::update()` narrows elapsed time to `int8_t`, which wraps after slow draws.
-- [ ] `lib/OpenWeatherMap/library.json` has the tide library's name.
-- [ ] The unused `HAVE_SERIAL1` block does not compile (missing semicolon, `main.cpp:36`). Remove it.
+Open question: the daily forecast uses the 15:00 UTC entry, which is 8 AM Pacific and 11 AM or noon
+Atlantic. A mid-afternoon entry would need a different hour per time zone.
 
 ## Phase 2: local testing without hardware
 
 1. **Compile checks.** Build both environments with the example settings. Add `#error` checks for the
    flag rules above.
-2. **Unit tests on the PC.** Add `[env:native]` (`platform = native`, Unity) and run
-   `pio test -e native`. On Windows this needs a GCC such as MinGW on the PATH. Move logic into files
-   with no Arduino includes, taking the time as a parameter:
-
-   | Extract | Cases to cover |
-   |---|---|
-   | HTTP date parsing, elapsed time | leap years, bad month, clock keeps advancing, `millis()` rollover |
-   | Hourly slot rotation | first run, normal shift, no later slot, failed fetch |
-   | Interval timers, retry | first run, rollover, backoff |
-   | Wind direction | all 16 points, 359 degrees |
-   | Temperature/humidity colours, 12-hour time | each threshold, noon, midnight |
-   | Tide date parsing and formatting | negative, 10 m and over, short strings |
-   | Touch zones, `colorLerp`, sensor calibration | edges, alpha 0/128/255, NaN, over 100% |
-
-   Use fixed-width types: `long` is 64-bit on Linux, which breaks the `LONG_MIN` timer trick.
+2. **More unit tests.** `[env:native]` and `test/test_logic` exist and cover timers, forecast
+   selection and humidity. Still to extract and cover: wind
+   direction names, tide date parsing and formatting, touch zones, sensor calibration.
+   Use fixed-width types: `long` is 64-bit on Linux.
 3. **JSON client tests.** Save real responses (keys removed) in `test/fixtures/` and feed them through
    the listeners with a small stub for `String` and `F()`. Include a 401 body, a truncated body, long
    descriptions and empty tides.
@@ -149,12 +116,11 @@ Low
 
 ## Phase 3: code paths
 
-- [ ] **One HTTP/JSON fetch function.** The same `doUpdate()` loop is copied in four clients. The shared
-      one should check the status, stop at `Content-Length`, handle chunked replies and bound the time.
+- [ ] **One fetch function inside `lib/OpenWeatherMap`.** Its clients copy the same `doUpdate()` loop. Keep
+      the status check, stop at `Content-Length`, handle chunked replies and bound the time. The tides
+      library keeps its own copy, so that the libraries stay independent.
 - [ ] **Remove the idle wait.** Requests use keep-alive and then poll 100 times at 25 ms, adding about
-      2.5 s each. That counter also never resets, so a slow reply can be cut short.
-- [ ] **One ThingSpeak request, not five.** Each `readFloatField` is a separate request, only the last
-      status is checked, and only temperature and humidity are displayed. Try `readMultipleFields`.
+      2.5 s each.
 - [ ] **Less blocking.** With defaults, `connectWiFi()` can block for about 6 minutes at boot, and about
       40 s per reconnect, with touch dead. Make it a state machine polled from `loop()`.
 - [ ] **Group each data source** (data, flag, interval, last attempt, status) in one struct, replacing
@@ -185,5 +151,5 @@ its `build_flags = -D SERIAL_LOGGING` line would replace the required flags if p
 
 ## Suggested order
 
-Phase 0, then the native test setup, then the High bugs with tests, then the README. After that, the
-Medium bugs and the shared fetch function, and the remaining refactors last.
+Device checks, then the README, JSON client tests and CI, the shared fetch function, and the remaining
+refactors last.

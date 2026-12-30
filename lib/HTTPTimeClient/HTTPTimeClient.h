@@ -31,8 +31,8 @@ class HTTPTimeClient {
      */
     bool isTimeSet() const { return lastUpdate != 0; }
 
-    // Return last fetched UNIX timestamp
-    unsigned long getEpochTime() const { return epochTime; }
+    // Return the current UNIX timestamp: last fetched time plus the time passed since
+    unsigned long getEpochTime() const;
 
     // Optional: set update interval (ms)
     void setUpdateInterval(unsigned long interval) { updateInterval = interval; }

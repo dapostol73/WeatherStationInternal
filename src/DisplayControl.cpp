@@ -15,11 +15,11 @@ void DisplayControl::init(uint16_t rotation, const GFXfont *gfxFont)
 }
 
 /// @brief Blend between 2 color based on 255 alpha value
-/// @param fg 565 color for 0 alpha
-/// @param bg 565 color for 255 alpha
+/// @param fg 565 color for 255 alpha
+/// @param bg 565 color for 0 alpha
 /// @param alpha value between 0-255
 /// @return 
-uint16_t DisplayControl::colorLerp(uint16_t fg, uint16_t bg, int8_t alpha) 
+uint16_t DisplayControl::colorLerp(uint16_t fg, uint16_t bg, uint8_t alpha) 
 {
     uint8_t fg_r = (fg >> 8) & 0b11111000;
     uint8_t fg_g = (fg >> 3) & 0b11111100;
@@ -29,13 +29,19 @@ uint16_t DisplayControl::colorLerp(uint16_t fg, uint16_t bg, int8_t alpha)
     uint8_t bg_g = (bg >> 3) & 0b11111100;
     uint8_t bg_b = (bg << 3) & 0b11111000;
 
-    uint8_t r = (fg_r * alpha + bg_r * (255-alpha)) / 255;
-    uint8_t g = (fg_g * alpha + bg_g * (255-alpha)) / 255;
-    uint8_t b = (fg_b * alpha + bg_b * (255-alpha)) / 255;
+    uint8_t r = blendChannel(fg_r, bg_r, alpha);
+    uint8_t g = blendChannel(fg_g, bg_g, alpha);
+    uint8_t b = blendChannel(fg_b, bg_b, alpha);
 
     //Serial.println(String(r) + ", " + String(g) + ", " + String(b));
             
     return DisplayGFX->color565(r, g, b);
+}
+
+uint8_t DisplayControl::blendChannel(uint8_t fg, uint8_t bg, uint8_t alpha)
+{
+    // The sum is at most 255 * 255, which fits uint16_t but not a 16 bit int
+    return ((uint16_t)fg * alpha + (uint16_t)bg * (uint8_t)(255 - alpha)) / 255U;
 }
 
 uint16_t DisplayControl::color565(RGBColor color)
@@ -763,19 +769,21 @@ DisplayControlState* DisplayControl::getUiState()
 int8_t DisplayControl::update()
 {
   unsigned long frameStart = millis();
-  int8_t timeBudget = m_updateInterval - (frameStart - m_state.lastUpdate);
+  // Fetching or drawing can take seconds, so this does not fit in 8 bits.
+  long timeBudget = (long)m_updateInterval - (long)(frameStart - (unsigned long)m_state.lastUpdate);
   if ( timeBudget <= 0) 
   {
     // Implement frame skipping to ensure time budget is keept
     if (m_autoTransition && m_state.lastUpdate != 0) 
     {
-        m_state.ticksSinceLastFrameSwitch += ceil(-timeBudget / m_updateInterval);
+        m_state.ticksSinceLastFrameSwitch += -timeBudget / m_updateInterval;
     }
 
     m_state.lastUpdate = frameStart;
     tick();
   }
-  return m_updateInterval - (millis() - frameStart);
+  long remaining = (long)m_updateInterval - (long)(millis() - frameStart);
+  return max(remaining, 0L);
 }
 
 void DisplayControl::testDisplay()

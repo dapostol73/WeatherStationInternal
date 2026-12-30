@@ -31,10 +31,6 @@
 #endif
 
 #define SERIAL_BAUD_RATE 115200
-#ifdef HAVE_SERIAL1
-#include "SoftwareSerial.h"
-SoftwareSerial Serial1(6, 7) //RX, TX
-#endif
 
 //#define DEBUG
 #ifndef SERIAL_LOGGING
@@ -92,6 +88,9 @@ long timeSinceInternalUpdate = LONG_MIN;
 //******************************//
 const uint8_t DAILY_MAX_FORECASTS = 4;
 const uint8_t HOURLY_MAX_FORECASTS = 3;
+// One more than we show, so the first can be skipped when it is about to pass.
+const uint8_t HOURLY_QUERY_FORECASTS = 4;
+// Hours are UTC, as sent by OpenWeather
 const uint8_t DAILY_FORECAST_HOURS[] = { 15 };
 const uint8_t HOURLY_FORECAST_HOURS[] = { 3, 9, 15, 21 };
 OpenWeatherMapCurrentData currentWeather;
@@ -101,7 +100,7 @@ bool currentWeatherUpdated = false;
 long timeSinceCurrentUpdate = LONG_MIN;
 
 OpenWeatherMapForecastData forecastWeatherDaily[DAILY_MAX_FORECASTS];
-OpenWeatherMapForecastData forecastWeatherHourlyQuerry[HOURLY_MAX_FORECASTS];
+OpenWeatherMapForecastData forecastWeatherHourlyQuerry[HOURLY_QUERY_FORECASTS];
 OpenWeatherMapForecastData forecastWeatherHourly[HOURLY_MAX_FORECASTS];
 OpenWeatherMapForecast forecastWeatherClient;
 bool updateForecastDailyWeather = true;
@@ -122,14 +121,14 @@ const uint16_t INTSENSOR_INTERVAL_SECS = 60; // Sensor query every minute
 	const uint16_t EXTSENSOR_INTERVAL_SECS = 11 * 60; // Sensor query every 11 minutes
 #endif
 #ifdef CANADIAN_TIDES
-	const uint16_t CNDTIDES_INTERVAL_SECS = 30 * 60; // Tides HiLo query every 29 minutes
+	const uint16_t CNDTIDES_INTERVAL_SECS = 30 * 60; // Tides HiLo query every 30 minutes
 #endif
 //const int TIME_INTERVAL_SECS = 30 * 60; // Check time every 30 minutes
 const uint16_t CURRENT_INTERVAL_SECS = 23 * 60; // Update every 23 minutes
 const uint16_t FORECAST_HOURLY_INTERVAL_SECS = 65 * 60; // Update every 65 minutes
 const uint16_t FORECAST_DAILY_INTERVAL_SECS = 125 * 60; // Update every 125 minutes
+const uint16_t FAILED_RETRY_SECS = 5 * 60; // Any failed update is tried again after 5 minutes
 
-bool updateSuccessed = true;
 time_t lastUpdated;
 
 DisplayWeather displayWeather;
@@ -257,7 +256,7 @@ void loop()
 			break;
 	}
 
-	if (!netManager.isConnected() && millis() - wiFiLastConnection > (1000L*WIFI_RECONNECT_INTERVAL_SECS))
+	if (!netManager.isConnected() && intervalElapsed(millis(), wiFiLastConnection, WIFI_RECONNECT_INTERVAL_SECS))
 	{
 		#ifdef SERIAL_LOGGING
 		Serial.println(F("WiFi disconnect, waiting for reconnect."));
@@ -283,7 +282,7 @@ void loop()
 	}
 	else
 	{
-		if (millis() - timeSinceForecastDailyUpdate > (1000L*FORECAST_DAILY_INTERVAL_SECS))
+		if (intervalElapsed(millis(), timeSinceForecastDailyUpdate, FORECAST_DAILY_INTERVAL_SECS))
 		{
 			#ifdef SERIAL_LOGGING
 			Serial.println(F("Setting updateForecastDailyWeather to true"));
@@ -292,7 +291,7 @@ void loop()
 			timeSinceForecastDailyUpdate = millis();
 		}
 
-		if (millis() - timeSinceForecastHourlyUpdate > (1000L*FORECAST_HOURLY_INTERVAL_SECS))
+		if (intervalElapsed(millis(), timeSinceForecastHourlyUpdate, FORECAST_HOURLY_INTERVAL_SECS))
 		{
 			#ifdef SERIAL_LOGGING
 			Serial.println(F("Setting updateForecastHourlyWeather to true"));
@@ -301,7 +300,7 @@ void loop()
 			timeSinceForecastHourlyUpdate = millis();
 		}
 
-		if (millis() - timeSinceCurrentUpdate > (1000L*CURRENT_INTERVAL_SECS))
+		if (intervalElapsed(millis(), timeSinceCurrentUpdate, CURRENT_INTERVAL_SECS))
 		{
 			#ifdef SERIAL_LOGGING
 			Serial.println(F("Setting updateCurrentWeather to true"));
@@ -311,7 +310,7 @@ void loop()
 		}
 		
 		#ifdef CANADIAN_TIDES
-		if(millis() - timeSinceTidesHiLoUpdate > (1000L*CNDTIDES_INTERVAL_SECS))
+		if(intervalElapsed(millis(), timeSinceTidesHiLoUpdate, CNDTIDES_INTERVAL_SECS))
 		{
 			updateTidesHiLo = true;
 			timeSinceTidesHiLoUpdate = millis();
@@ -319,7 +318,7 @@ void loop()
 		#endif
 
 		#ifdef THINGSPEAK_SENSOR
-		if(millis() - timeSinceExternalUpdate > (1000L*EXTSENSOR_INTERVAL_SECS))
+		if(intervalElapsed(millis(), timeSinceExternalUpdate, EXTSENSOR_INTERVAL_SECS))
 		{
 			updateExternalSensors = true;
 			timeSinceExternalUpdate = millis();
@@ -328,7 +327,7 @@ void loop()
 	}
 
 	//Read sensor values base on Upload interval seconds
-	if(millis() - timeSinceInternalUpdate > (1000L*INTSENSOR_INTERVAL_SECS))
+	if(intervalElapsed(millis(), timeSinceInternalUpdate, INTSENSOR_INTERVAL_SECS))
 	{
 		readInternalSensors(&internalSensorData);
 		timeSinceInternalUpdate = millis();
@@ -346,20 +345,25 @@ void loop()
 		updateExternalSensors = true;
 		#endif
 		#ifdef CANADIAN_TIDES
-		tidesHiLoUpdated = true;
+		updateTidesHiLo = true;
 		#endif
 		updateCurrentWeather = true;
 		updateForecastHourlyWeather = true;
 		updateForecastDailyWeather = true;
 	}
 
+	bool updateRequested = updateCurrentWeather || updateForecastHourlyWeather || updateForecastDailyWeather;
 	#ifdef THINGSPEAK_SENSOR
-	if (updateExternalSensors || updateCurrentWeather || updateForecastHourlyWeather || updateForecastDailyWeather)
-	#else
-	if (updateCurrentWeather || updateForecastHourlyWeather || updateForecastDailyWeather)
+	updateRequested = updateRequested || updateExternalSensors;
 	#endif
+	#ifdef CANADIAN_TIDES
+	updateRequested = updateRequested || updateTidesHiLo;
+	#endif
+
+	// Requests made while offline stay pending until we are connected.
+	if (updateRequested && wiFiCurrentState)
 	{
-		updateSuccessed = updateData();
+		updateData();
 	}
 
 	int8_t remainingTimeBudget = displayWeather.update();
@@ -406,6 +410,10 @@ bool updateData()
 		displayWeather.drawProgress(30, F("Updating external sensor data..."));
 		readExternalSensorsData(appSettings.ThingSpeakSettings.ChannelID, &externalSensorData);
 		updateExternalSensors = false;
+		if (!externalSensorData.IsUpdated)
+		{
+			timeSinceExternalUpdate = retryTimer(millis(), EXTSENSOR_INTERVAL_SECS, FAILED_RETRY_SECS);
+		}
 		success = success && externalSensorData.IsUpdated;
 	}
 	#endif
@@ -416,12 +424,13 @@ bool updateData()
 		displayWeather.drawProgress(40, F("Updating Tides HiLo data..."));
 		tidesHiLoUpdated = tidesHiLoClient.updateTidesById(tidesHiLoPredictions, 
 								appSettings.CanadianHydrographicSettings.StationID, 
-								formatTimeISO8601UTC(now()), 
-								formatTimeISO8601UTC(now() + 48L * 3600), 
+								formatTimeISO8601UTC(utcNow()), 
+								formatTimeISO8601UTC(utcNow() + 48L * 3600), 
 								MAX_TIDES);
 		if (!tidesHiLoUpdated)
 		{
 			displayProgress.foregroundColor = ERROR_COLOR;
+			timeSinceTidesHiLoUpdate = retryTimer(millis(), CNDTIDES_INTERVAL_SECS, FAILED_RETRY_SECS);
 		}
 		updateTidesHiLo = false;
 		success = success && tidesHiLoUpdated;
@@ -437,6 +446,7 @@ bool updateData()
 		if (!currentWeatherUpdated)
 		{
 			displayProgress.foregroundColor = ERROR_COLOR;
+			timeSinceCurrentUpdate = retryTimer(millis(), CURRENT_INTERVAL_SECS, FAILED_RETRY_SECS);
 		}
 		updateCurrentWeather = false;
 		success = success && currentWeatherUpdated;
@@ -449,50 +459,22 @@ bool updateData()
 		forecastWeatherClient.setLanguage(appSettings.OpenWeatherSettings.Language);
 		forecastWeatherClient.setAllowedHours(HOURLY_FORECAST_HOURS, sizeof(HOURLY_FORECAST_HOURS));
 		forecastWeatherClient.setMaxDays(1);
-		forecastWeatherHourlyUpdated = forecastWeatherClient.updateForecastsById(forecastWeatherHourlyQuerry, appSettings.OpenWeatherSettings.AppID, appSettings.OpenWeatherSettings.Location, HOURLY_MAX_FORECASTS);
+		forecastWeatherHourlyUpdated = forecastWeatherClient.updateForecastsById(forecastWeatherHourlyQuerry, appSettings.OpenWeatherSettings.AppID, appSettings.OpenWeatherSettings.Location, HOURLY_QUERY_FORECASTS);
 
-		for(int i = 0; i < HOURLY_MAX_FORECASTS; i++)
+		// On failure keep showing the last good forecasts.
+		if (forecastWeatherHourlyUpdated)
 		{
-			// observationTime is equal to zero on first pass.
-			if (forecastWeatherHourly[i].observationTime == 0)
+			uint8_t first = firstUpcomingForecast(forecastWeatherHourlyQuerry, HOURLY_QUERY_FORECASTS, HOURLY_MAX_FORECASTS, utcNow());
+			for (uint8_t i = 0; i < HOURLY_MAX_FORECASTS; i++)
 			{
-				forecastWeatherHourly[i] = forecastWeatherHourlyQuerry[i];
-			}
-		}
-
-		// the first slot is 9 hours pass...and we are look for 12th hour ahead.
-		// so when the current hour == our hours do a check.
-		time_t observationTimestamp = forecastWeatherHourly[0].observationTime;
-		if (difftime(now(), observationTimestamp) > -3600)
-		{
-			forecastWeatherHourly[0] = forecastWeatherHourly[1];
-			forecastWeatherHourly[1] = forecastWeatherHourly[2];
-
-			// Find the next entry after our current forcast.
-			bool found = false;
-			for(int i = 0; i < HOURLY_MAX_FORECASTS || !found; i++)
-			{
-				if (difftime(forecastWeatherHourlyQuerry[i].observationTime, forecastWeatherHourly[1].observationTime) > 0)
-				{
-					forecastWeatherHourly[2] = forecastWeatherHourlyQuerry[i];
-					found = true;
-					break;
-				}
-			}
-
-			// if we didn't find one, then just use the first...this should never happen.
-			if (!found)
-			{
-				forecastWeatherHourly[2] = forecastWeatherHourlyQuerry[0];
-				#ifdef SERIAL_LOGGING
-				Serial.println(F("Failed to find the next valid forcast, this shouldn't happen"));
-				#endif
+				forecastWeatherHourly[i] = forecastWeatherHourlyQuerry[first + i];
 			}
 		}
 
 		if (!forecastWeatherHourlyUpdated)
 		{
 			displayProgress.foregroundColor = ERROR_COLOR;
+			timeSinceForecastHourlyUpdate = retryTimer(millis(), FORECAST_HOURLY_INTERVAL_SECS, FAILED_RETRY_SECS);
 		}
 		updateForecastHourlyWeather = false;
 		success = success && forecastWeatherHourlyUpdated;
@@ -509,6 +491,7 @@ bool updateData()
 		if (!forecastWeatherDailyUpdated)
 		{
 			displayProgress.foregroundColor = ERROR_COLOR;
+			timeSinceForecastDailyUpdate = retryTimer(millis(), FORECAST_DAILY_INTERVAL_SECS, FAILED_RETRY_SECS);
 		}
 		updateForecastDailyWeather = false;
 		success = success && forecastWeatherDailyUpdated;
@@ -531,7 +514,7 @@ void heartBeat()
 	uint16_t x = 8;
 	uint16_t y = 30;
 #endif
-	if (millis() - timeSinceHeartBeat > 1000)
+	if (intervalElapsed(millis(), timeSinceHeartBeat, 1))
 	{
 		timeSinceHeartBeat = millis();
 		if (stateHeartBeat)

@@ -86,7 +86,7 @@ const char WD13[] PROGMEM = "W";
 const char WD14[] PROGMEM = "WNW";
 const char WD15[] PROGMEM = "NW";
 const char WD16[] PROGMEM = "NNW";
-const char* const WIND_DIR[16] PROGMEM = {WD01, WD02, WD03, WD04, WD05, WD06, WD07, WD08, WD09, WD10, WD11, WD12, WD14, WD15, WD16};
+const char* const WIND_DIR[16] PROGMEM = {WD01, WD02, WD03, WD04, WD05, WD06, WD07, WD08, WD09, WD10, WD11, WD12, WD13, WD14, WD15, WD16};
 
 class DisplayWeather : public DisplayControl
 {
@@ -116,7 +116,9 @@ class DisplayWeather : public DisplayControl
                 strncpy_P(buffer, (char*)pgm_read_ptr(&(WIND_DIR[index])), 4);
             }            
         }
-
+        
+        uint16_t temperatureColor(float celsius);
+        float temperatureFill(float celsius);
         void drawRainDrop(int16_t x, int16_t y, int16_t size, uint16_t color);
         void drawRainLight(int16_t x, int16_t y, int16_t size = 1, uint16_t color = RAIN_COLOR);
         void drawRainHeavy(int16_t x, int16_t y, int16_t size = 1, uint16_t color = RAIN_COLOR);

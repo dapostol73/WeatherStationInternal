@@ -70,6 +70,8 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
   WiFiClient client;
   if(client.connectSSL(host, port)) {
     bool isBody = false;
+    uint8_t statusPosition = 0;
+    uint16_t statusCode = 0;
     uint8_t eof = 0;
     char c;
     Serial.println(F("[HTTPS] connected, now GETting data"));
@@ -95,11 +97,19 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
         continue;
       }
       c = client.read();
+      eof = 0;
+      // The reply starts with "HTTP/1.1 200 OK", the code is characters 9 to 11
+      if (statusPosition < 12) {
+        if (statusPosition >= 9 && c >= '0' && c <= '9') {
+          statusCode = statusCode * 10 + (c - '0');
+        }
+        statusPosition++;
+      }
       //Serial.write(c);
       if (c == '{' || c == '[') {
         isBody = true;
       }
-      if (isBody) {
+      if (isBody && statusCode == 200) {
         parser.parse(c);
       }
       // give WiFi and TCP/IP libraries a chance to handle pending events
@@ -109,6 +119,12 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
     client.stop();
     client.flush();
     parser.reset();
+
+    if (statusCode != 200 || !(currentTide > 0)) {
+      Serial.print(F("[HTTPS] incomplete response, status "));
+      Serial.println(statusCode);
+      success = false;
+    }
   } else {
     Serial.println(F("[HTTPS] failed to connect to host"));
     success = false;
@@ -148,7 +164,7 @@ void CanadianHydrograpicTidesHiLo::value(String value) {
   }
   // { "eventDate": "string",
   if (currentKey == F("eventDate")) {
-    strcpy(data[currentTide].eventDate, value.c_str());
+    strlcpy(data[currentTide].eventDate, value.c_str(), sizeof(data[currentTide].eventDate));
     parseEventDateTime(data, currentTide);
   }
   // "qcFlagCode": "1",
@@ -159,7 +175,7 @@ void CanadianHydrograpicTidesHiLo::value(String value) {
   // "uncertainty": 0.1,
   // "timeSeriesId": "string",
   if (currentKey == F("timeSeriesId")) {
-    strcpy(data[currentTide].timeSeriesId, value.c_str());
+    strlcpy(data[currentTide].timeSeriesId, value.c_str(), sizeof(data[currentTide].timeSeriesId));
     // this is not super safe, if there is no timeSeriesId item we'll never get all tides;
     currentTide++;
   }

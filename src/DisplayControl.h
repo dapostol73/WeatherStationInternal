@@ -136,6 +136,8 @@ class DisplayControl
 		void tick();
 		void resetState();
 		DisplayControlState* getUiState();
+		/// @brief Blend one 8 bit color channel, alpha 255 is all fg and 0 is all bg.
+		uint8_t blendChannel(uint8_t fg, uint8_t bg, uint8_t alpha);
 
     protected:
 		// Arduino_DataBus *bus = new Arduino_SWPAR16(38, 40, 39, 43, 37, 36, 35, 34, 33, 32, 31, 30, 22, 23, 24, 25, 26, 27, 28, 29);
@@ -160,7 +162,7 @@ class DisplayControl
 		/// @param rotation 0,1,2,3 = (0,90,180,270)
 		void init(uint16_t rotation, const GFXfont *gfxFont);
 
-		uint16_t colorLerp(uint16_t fg, uint16_t bg, int8_t alpha);
+		uint16_t colorLerp(uint16_t fg, uint16_t bg, uint8_t alpha);
 
 		uint16_t color565(RGBColor color);
 

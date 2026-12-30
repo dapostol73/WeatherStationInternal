@@ -1,4 +1,5 @@
 #include "ApplicationSensor.h"
+#include "ApplicationHelper.h"
 
 WiFiClient client;
 
@@ -83,10 +84,6 @@ void initSensors()
 	#ifdef DHT_22
 		dht22.begin();
 	#endif
-
-	#ifdef THINGSPEAK_SENSOR
-		ThingSpeak.begin(client);
-	#endif
 }
 
 float roundUpDecimal(float value, uint8_t decimals = 1) 
@@ -102,21 +99,74 @@ float map(float x, float in_min, float in_max, float out_min, float out_max)
 }
 
 #ifdef THINGSPEAK_SENSOR
+/// @brief Read the first fields of the last entry in a public ThingSpeak channel, with one request.
+///        The ThingSpeak library is not used, it times out (-304) with WiFiEspAT: it waits until available()
+///        covers the whole value, but available() only counts the current 64 byte piece of the response.
+/// @param fields set to the values, a field without a value is left as it is
+/// @return HTTP status code, 0 if there was no response
+int readThingSpeakFields(unsigned long channelID, float *fields, uint8_t count)
+{
+	if (!client.connect("api.thingspeak.com", 80))
+	{
+		return 0;
+	}
+
+	client.print(F("GET /channels/"));
+	client.print(channelID);
+	client.println(F("/feeds/last.json HTTP/1.1"));
+	client.println(F("Host: api.thingspeak.com"));
+	client.println();
+	client.flush();
+
+	int statusCode = 0;
+	client.setTimeout(5000);
+	if (client.find((char*)"HTTP/1.1"))
+	{
+		statusCode = client.parseInt();
+	}
+
+	if (statusCode == 200 && client.find((char*)"\r\n\r\n"))
+	{
+		// {"created_at":"2026-12-30T00:44:24Z","entry_id":1,"field1":"21.3","field2":null}
+		client.setTimeout(1000);
+		char name[12];
+		char value[16];
+		for (uint8_t i = 0; i < count; i++)
+		{
+			snprintf_P(name, sizeof(name), PSTR("\"field%u\":"), i + 1);
+			if (!client.find(name))
+			{
+				break;
+			}
+			// a value is in quotes, otherwise it is null
+			if (client.readBytes(value, 1) == 1 && value[0] == '"')
+			{
+				size_t length = client.readBytesUntil('"', value, sizeof(value) - 1);
+				value[length] = 0;
+				if (length > 0)
+				{
+					fields[i] = atof(value);
+				}
+			}
+		}
+	}
+	client.stop();
+	return statusCode;
+}
+
 void readExternalSensorsData(unsigned long channelID, SensorData *sensorData)
 {
-	int statusCode = 0;
-	// Read in fields of the public channel recording the temperature
+	// Read the last entry of the public channel
 	// 1: Temperature °C, 2: Humidity %, 3: Light lux, 4: Atmosphere hPa, 5: Altitude M
-	sensorData->Temp = ThingSpeak.readFloatField(channelID, 1);
-	sensorData->Hmd = ThingSpeak.readFloatField(channelID, 2); 
-	sensorData->Lux = ThingSpeak.readFloatField(channelID, 3); 
-	sensorData->HPa = ThingSpeak.readFloatField(channelID, 4);
-	sensorData->Alt = ThingSpeak.readFloatField(channelID, 5);
-
-	// Check the status of the read operation to see if it was successful
-	statusCode = ThingSpeak.getLastReadStatus();
-	if(statusCode == 200)
+	float fields[5] = { NAN, NAN, NAN, NAN, NAN };
+	int statusCode = readThingSpeakFields(channelID, fields, 5);
+	if(statusCode == 200 && !isnan(fields[0]) && !isnan(fields[1]))
 	{
+		sensorData->Temp = fields[0];
+		sensorData->Hmd = fields[1];
+		sensorData->Lux = isnan(fields[2]) ? 0 : fields[2];
+		sensorData->HPa = isnan(fields[3]) ? 0 : fields[3];
+		sensorData->Alt = isnan(fields[4]) ? 0 : fields[4];
 		sensorData->IsUpdated = true;
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Reading from ThinkSpeak "));
@@ -152,10 +202,19 @@ void readExternalSensorsData(unsigned long channelID, SensorData *sensorData)
 #ifdef SHT_3X
 void readInternalSensors(SensorData *sensorData)
 {
-	sensorData->IsUpdated = false;
-	sensorData->Temp = roundUpDecimal(sht3x.readTemperature() + SHT_TEMPOFFSET);
-	sensorData->Hmd = roundUpDecimal(sht3x.readHumidity() + SHT_HMDOFFSET);
-	sensorData->IsUpdated = true;
+	float temperature = sht3x.readTemperature();
+	float humidity = sht3x.readHumidity();
+	sensorData->IsUpdated = !isnan(temperature) && !isnan(humidity);
+	if (!sensorData->IsUpdated)
+	{
+		#ifdef SERIAL_LOGGING
+		Serial.println(F("Error reading SHT3X sensor!"));
+		#endif
+		return;
+	}
+
+	sensorData->Temp = roundUpDecimal(temperature + SHT_TEMPOFFSET);
+	sensorData->Hmd = clampPercent(roundUpDecimal(humidity + SHT_HMDOFFSET));
 
 	#ifdef SERIAL_LOGGING
 	Serial.println(F("Updated Internal Sensor Data"));
@@ -179,6 +238,9 @@ void readInternalSensors(SensorData *sensorData)
 	//sensorData->Alt = roundUpDecimal(bme280.readAltitude(SEALEVELPRESSURE_HPA));
 	// approx low from https://vancouver.weatherstats.ca/charts/pressure_sea-hourly.html
 
+	// cleared below if any reading fails
+	sensorData->IsUpdated = true;
+
 	sensors_event_t event;
 	bme280.getTemperatureSensor()->getEvent(&event);
 	if (isnan(event.temperature))
@@ -191,7 +253,6 @@ void readInternalSensors(SensorData *sensorData)
 	else
 	{
 		sensorData->Temp = roundUpDecimal(event.temperature + BME_TEMPOFFSET);
-		sensorData->IsUpdated = true;
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Temperature: "));
 		Serial.print(sensorData->Temp);
@@ -211,8 +272,7 @@ void readInternalSensors(SensorData *sensorData)
 	{
 		//sensorData->Hmd = map(event.relative_humidity, BME_HMDLOW_S, BME_HMDHIGH_S, BME_HMDLOW_T, BME_HMDHIGH_T);
 		//sensorData->Hmd = roundUpDecimal(sensorData->Hmd);
-		sensorData->Hmd = roundUpDecimal(event.relative_humidity + BME_HMDOFFSET);
-		sensorData->IsUpdated = true;
+		sensorData->Hmd = clampPercent(roundUpDecimal(event.relative_humidity + BME_HMDOFFSET));
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Humidity: "));
 		Serial.print(sensorData->Hmd);
@@ -233,7 +293,6 @@ void readInternalSensors(SensorData *sensorData)
 		sensorData->HPa = roundUpDecimal(event.pressure / 100.0F);
 		// approx low from https://vancouver.weatherstats.ca/charts/pressure_sea-hourly.html
 		sensorData->Alt = roundUpDecimal(bme280.readAltitude(SEALEVELPRESSURE_HPA));
-		sensorData->IsUpdated = true;
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Pressure: "));
 		Serial.print(sensorData->HPa);
@@ -245,6 +304,9 @@ void readInternalSensors(SensorData *sensorData)
 #ifdef DHT_22
 void readInternalSensors(SensorData *sensorData)
 {
+	// cleared below if any reading fails
+	sensorData->IsUpdated = true;
+
 	sensors_event_t event;
 	dht22.temperature().getEvent(&event);
 	if (isnan(event.temperature))
@@ -257,7 +319,6 @@ void readInternalSensors(SensorData *sensorData)
 	else
 	{
 		sensorData->Temp = roundUpDecimal(event.temperature + DHT_TEMPOFFSET);
-		sensorData->IsUpdated = true;
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Temperature: "));
 		Serial.print(sensorData->Temp);
@@ -276,8 +337,7 @@ void readInternalSensors(SensorData *sensorData)
 	else
 	{
 		sensorData->Hmd = map(event.relative_humidity, DHT_HMDLOW_S, DHT_HMDHIGH_S, DHT_HMDLOW_T, DHT_HMDHIGH_T);
-		sensorData->Hmd = roundUpDecimal(sensorData->Hmd);
-		sensorData->IsUpdated = true;
+		sensorData->Hmd = clampPercent(roundUpDecimal(sensorData->Hmd));
 		#ifdef SERIAL_LOGGING
 		Serial.print(F("Humidity: "));
 		Serial.print(sensorData->Hmd);

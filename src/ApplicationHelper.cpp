@@ -1,5 +1,24 @@
 #include "ApplicationHelper.h"
 
+bool intervalElapsed(uint32_t nowMillis, uint32_t lastMillis, uint32_t intervalSecs)
+{
+	return (uint32_t)(nowMillis - lastMillis) > intervalSecs * 1000UL;
+}
+
+uint32_t retryTimer(uint32_t nowMillis, uint32_t intervalSecs, uint32_t retrySecs)
+{
+	return nowMillis - (intervalSecs - retrySecs) * 1000UL;
+}
+
+float clampPercent(float value)
+{
+	if (value < 0.0f) return 0.0f;
+	if (value > 100.0f) return 100.0f;
+	return value;
+}
+
+#ifdef ARDUINO // The rest needs the board
+
 // LCDWIKI_TOUCH my_touch(53,52,50,51,44); // tcs, tclk, tdout, tdin, tirq
 //Set the pins to the correct ones for your development shield or breakout board.
 //This demo use the BREAKOUT BOARD only and use these 8bit data lines to the LCD,
@@ -157,7 +176,25 @@ TouchResult touchTest()
     return result;
 }
 
-// TODO: Figure out bug on switch over.
+// Seconds to add to UTC to get now(), as of the last updateSystemTime()
+long localOffsetSecs = 0;
+
+time_t toLocalTime(time_t utc)
+{
+#if defined(TIMEZONE_ATLANTIC)
+	return naAT.toLocal(utc);
+#elif defined(TIMEZONE_PACIFIC)
+	return naPT.toLocal(utc);
+#else
+	return utc;
+#endif
+}
+
+time_t utcNow()
+{
+	return now() - localOffsetSecs;
+}
+
 void updateSystemTime()
 {
 	if (!timeClient.isTimeSet())
@@ -171,13 +208,16 @@ void updateSystemTime()
 	{
 		timeClient.update();
 	}	
+
+	if (!timeClient.isTimeSet())
+	{
+		return;
+	}
+
 	time_t utc = (time_t)timeClient.getEpochTime();
-#ifdef TIMEZONE_ATLANTIC
-	setTime(naAT.toLocal(utc));	
-#endif
-#ifdef TIMEZONE_PACIFIC
-	setTime(naPT.toLocal(utc));
-#endif
+	time_t local = toLocalTime(utc);
+	localOffsetSecs = (long)(local - utc);
+	setTime(local);
 }
 
 void printCurrentTime()
@@ -215,3 +255,5 @@ String formatTimeISO8601UTC(time_t time)
 	);
 	return String(buf);
 }
+
+#endif // ARDUINO

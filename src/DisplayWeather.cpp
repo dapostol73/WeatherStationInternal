@@ -1,4 +1,5 @@
 #include "DisplayWeather.h"
+#include "ApplicationHelper.h"
 
 // 'snowflake_mask_sml', 9x10px
 const uint8_t snowflake_mask_sml [] PROGMEM = {
@@ -99,6 +100,22 @@ void DisplayWeather::init()
 	DisplayControl::init(3, &CalibriRegular8pt7b);// Default Font print line
 	setFont(&CalibriBold24pt7b);// Initial Font for text	
 #endif
+}
+
+/// @brief Thermometer color for a temperature in celsius
+uint16_t DisplayWeather::temperatureColor(float celsius)
+{
+	if (celsius < -2.0f) return TEMP_COLD_COLOR;
+	if (celsius < 6.0f) return TEMP_COOL_COLOR;
+	if (celsius > 26.0f) return TEMP_HOT_COLOR;
+	if (celsius > 16.0f) return TEMP_WARM_COLOR;
+	return TEMP_MILD_COLOR;
+}
+
+/// @brief How full the thermometer is, 0 to 1, over -10 to 30 celsius
+float DisplayWeather::temperatureFill(float celsius)
+{
+	return constrain((celsius + 10.0f) / 40.0f, 0.0f, 1.0f);
 }
 
 /// @brief Sun 24*24
@@ -496,50 +513,10 @@ void DisplayWeather::drawTemperatureGauge(float temperature, bool isMetric, int1
 /// @param size 
 void DisplayWeather::drawTemperatureIcon(float temperature, bool isMetric, int16_t x, int16_t y, int16_t size)
 {
-	uint16_t color0 = TEMP_MILD_COLOR;
-	float p = 1.0;//percentage
+	float celsius = isMetric ? temperature : (temperature - 32.0f) / 1.8f;
+	uint16_t color0 = temperatureColor(celsius);
+	float p = temperatureFill(celsius);//percentage
 	uint8_t o = 14;//offset
-	if (isMetric)
-	{
-		if (temperature < -2.0)
-		{
-			color0 = TEMP_COLD_COLOR;
-		}
-		else if (temperature < 6.0)
-		{
-			color0 = TEMP_COOL_COLOR;
-		}
-		else if (temperature > 16.0)
-		{
-			color0 = TEMP_WARM_COLOR;
-		}
-		else if (temperature > 26.0)
-		{
-			color0 = TEMP_HOT_COLOR;
-		}
-
-		// percentage mapped -10 to 30 celsius
-		p = min((temperature + 10.0) / 40.0, 1.0);		
-	}
-	else if (temperature > 65)
-	{
-		if (temperature < 32.0)
-		{
-			color0 = TEMP_COLD_COLOR;
-		}
-		else if (temperature < 52.0)
-		{
-			color0 = TEMP_COOL_COLOR;
-		}
-		else if (temperature > 84.0)
-		{
-			color0 = TEMP_HOT_COLOR;
-		}
-
-		// percentage mapped 14 to 86 fahrenheit
-		p = min((temperature + 18.0) / 104.0, 1.0);
-	}
-
 	o = max(floor(14.0*(1.0-p)), 2);// calc offset, but no less than 2
 	DisplayGFX->fillRoundRect(x+6*size, y+3*size, 6*size, size, 0.5*size, FOREGROUND_COLOR);
 	DisplayGFX->fillRoundRect(x+6*size, y+6*size, 5*size, size, 0.5*size, FOREGROUND_COLOR);
@@ -811,16 +788,15 @@ void DisplayWeather::drawCurrentWeather(OpenWeatherMapCurrentData *currentWeathe
 /// @param dayIndex 
 void DisplayWeather::drawForecastDetails(OpenWeatherMapForecastData *forecastWeather, int16_t x, int16_t y, int16_t dayIndex, bool showTime = false) 
 {
-	time_t observationTimestamp = forecastWeather[dayIndex].observationTime;
+	time_t observationTimestamp = toLocalTime(forecastWeather[dayIndex].observationTime);
 	int16_t day = weekday(observationTimestamp)-1;
 	char header[10];
 	readDaysString(header, day);
 	if (showTime)
 	{
-		header[3] = '\0';
-		sprintf_P(header,
-			PSTR("%s %d %s"),
-			header,
+		// Append after the first 3 letters of the day
+		snprintf_P(header + 3, sizeof(header) - 3,
+			PSTR(" %d %s"),
 			hourFormat12(observationTimestamp),
 			isAM(observationTimestamp) ? "AM" : "PM");
 	}
@@ -865,14 +841,28 @@ void DisplayWeather::drawForecastDetails(OpenWeatherMapForecastData *forecastWea
 /// @param index 
 void DisplayWeather::drawTideDetails(CanadianHydrograpicTidesHiLoData *tidesHiLoData, int16_t x, int16_t y, int16_t index)
 {
-	char time[10] = "";
-	sprintf_P(time, 
-			PSTR("%d:%02d %s"),
-			tidesHiLoData[index].hour % 12,
-			tidesHiLoData[index].minute,
-			tidesHiLoData[index].hour >= 12 ? "PM" : "AM");
+	if (tidesHiLoData[index].year == 0)
+	{
+		return; // not received yet
+	}
 
-	char height[6];
+	tmElements_t tideElements;
+	tideElements.Year = CalendarYrToTm(tidesHiLoData[index].year);
+	tideElements.Month = tidesHiLoData[index].month;
+	tideElements.Day = tidesHiLoData[index].day;
+	tideElements.Hour = tidesHiLoData[index].hour;
+	tideElements.Minute = tidesHiLoData[index].minute;
+	tideElements.Second = 0;
+	time_t tideTime = toLocalTime(makeTime(tideElements));
+
+	char time[10] = "";
+	snprintf_P(time, sizeof(time),
+			PSTR("%d:%02d %s"),
+			hourFormat12(tideTime),
+			minute(tideTime),
+			isPM(tideTime) ? "PM" : "AM");
+
+	char height[10];
 	dtostrf(tidesHiLoData[index].value, 2, 2, height);
 	strcat(height, "m");
 #ifdef DISPLAY_ILI9488
@@ -943,7 +933,7 @@ void DisplayWeather::drawMemoryBar(int16_t x, int16_t y, int16_t size)
 {
 	int fRam = mu_freeRam();
 	int pRam = ((8192.0-fRam)/8192.0)*100.0;
-	char ramUsed[4];
+	char ramUsed[5];
 	itoa(pRam, ramUsed, 10);
 	strcat(ramUsed, "%");
 
@@ -1105,8 +1095,8 @@ void DisplayWeather::printWiFiInfo()
 	IPAddress ip = WiFi.localIP();
 	
 	// SSID
-	char ssidInfo[34] = "";
-	sprintf(ssidInfo, "WiFi SSID: %s", WiFi.SSID());
+	char ssidInfo[48] = "";
+	snprintf(ssidInfo, sizeof(ssidInfo), "WiFi SSID: %s", WiFi.SSID());
 
 	// MAC address
 	char macInfo[34] = "";

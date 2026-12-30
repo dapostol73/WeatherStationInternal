@@ -106,7 +106,8 @@ int NetworkManager::scanSettingsID(ApplicationSettings* appSettings, uint16_t nu
 				Serial.println(ssid);
 				#endif
 				appSettings[j].WifiSettings.Avialable = true;
-				appSettings[j].WifiSettings.Strength = WiFi.RSSI(i);
+				// The same SSID can be listed once per access point, keep the strongest
+				appSettings[j].WifiSettings.Strength = max(appSettings[j].WifiSettings.Strength, (int16_t)WiFi.RSSI(i));
 
 				if (appSettings[j].WifiSettings.Strength > appSettings[id].WifiSettings.Strength)
 				{
@@ -122,6 +123,57 @@ int NetworkManager::scanSettingsID(ApplicationSettings* appSettings, uint16_t nu
 	#endif
 	WiFi.disconnect();
 	return id;
+}
+
+/// @brief Scan for the access point with the best signal, when several share the same SSID.
+///        The library only keeps the 6 strongest results of all networks in range.
+/// @param ssid network to look for
+/// @param bssid 6 bytes, set to the address of the access point
+/// @return true if the network was found
+bool NetworkManager::findStrongestAccessPoint(const char* ssid, uint8_t* bssid)
+{
+	int8_t numNetworks = WiFi.scanNetworks();
+	int8_t strongest = -1;
+	for (int8_t i=0; i<numNetworks; i++)
+	{
+		if (strcmp(WiFi.SSID(i), ssid) == 0 && (strongest < 0 || WiFi.RSSI(i) > WiFi.RSSI(strongest)))
+		{
+			strongest = i;
+		}
+	}
+
+	if (strongest < 0)
+	{
+		#ifdef SERIAL_LOGGING
+		Serial.println(F("Access point not found in scan."));
+		#endif
+		return false;
+	}
+
+	WiFi.BSSID(strongest, bssid);
+	#ifdef SERIAL_LOGGING
+	char info[56] = "";
+	snprintf_P(info, sizeof(info), PSTR("Strongest access point %02x:%02x:%02x:%02x:%02x:%02x (%d)"),
+		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], (int)WiFi.RSSI(strongest));
+	Serial.println(info);
+	#endif
+	return true;
+}
+
+/// @brief Join one specific access point.
+/// @return true if joined
+bool NetworkManager::joinAccessPoint(const WiFiConnection &wiFiConnection, const uint8_t* bssid)
+{
+	// WiFi.begin() has a bssid parameter, but WiFiEspAT 2.0.0 sends it malformed (AABB:CC:DD:EE:FF:).
+	// It puts the password between quotes, so add the bssid there: "password","aa:bb:cc:dd:ee:ff"
+	char passwordAndBssid[64 + 3 + 17 + 1];
+	int length = snprintf_P(passwordAndBssid, sizeof(passwordAndBssid), PSTR("%s\",\"%02x:%02x:%02x:%02x:%02x:%02x"),
+		wiFiConnection.Password, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+	if (length >= (int)sizeof(passwordAndBssid))
+	{
+		return false;
+	}
+	return WiFi.begin(wiFiConnection.SSID, passwordAndBssid) == WL_CONNECTED;
 }
 
 /// @brief Used for connecting to WiFi first time, by default will try 15 times every 20 seonds
@@ -141,7 +193,14 @@ bool NetworkManager::connectWiFi(WiFiConnection wiFiConnection, uint16_t retryAt
 		return false;
 	}
 
-	WiFi.begin(wiFiConnection.SSID, wiFiConnection.Password);
+	// Scan on every attempt, the strongest access point can change. The module can't scan while it is joining.
+	uint8_t bssid[6];
+	WiFi.disconnect();
+	if (!findStrongestAccessPoint(wiFiConnection.SSID, bssid) || !joinAccessPoint(wiFiConnection, bssid))
+	{
+		// Let the module choose the access point
+		WiFi.begin(wiFiConnection.SSID, wiFiConnection.Password);
+	}
 	#ifdef SERIAL_LOGGING
 	Serial.println(F("Waiting for connection to WiFi"));
 	#endif
