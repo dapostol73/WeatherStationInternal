@@ -10,6 +10,9 @@
 class NetworkManager
 {
     private:
+        // 42 bytes each, on the stack during a scan
+        static const uint8_t SCAN_MAX_RESULTS = 10;
+
         bool findStrongestAccessPoint(const char* ssid, uint8_t* bssid);
         bool joinAccessPoint(const WiFiConnection &wiFiConnection, const uint8_t* bssid);
 

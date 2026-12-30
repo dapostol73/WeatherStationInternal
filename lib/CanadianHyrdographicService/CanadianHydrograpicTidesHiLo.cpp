@@ -60,12 +60,16 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
   unsigned long lostTest = 10000UL;
   unsigned long lost_do = millis();
   this->currentTide = 0;
+  this->complete = false;
   this->data = data;
   JsonStreamingParser parser;
   parser.setListener(this);
-  char connectInfo[232] = "";
-  sprintf(connectInfo, "[HTTPS] Requesting resource at https://%s:%u%s\n", host, port, path.c_str());
-	Serial.println(connectInfo);
+  // Leave out the query, it is long
+  #ifdef SERIAL_LOGGING
+  Serial.print(F("[HTTPS] Requesting resource at https://"));
+  Serial.print(host);
+  Serial.println(path.substring(0, path.indexOf('?')));
+  #endif
 
   WiFiClient client;
   if(client.connectSSL(host, port)) {
@@ -74,7 +78,9 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
     uint16_t statusCode = 0;
     uint8_t eof = 0;
     char c;
+    #ifdef SERIAL_LOGGING
     Serial.println(F("[HTTPS] connected, now GETting data"));
+    #endif
     // TODO: Figure out why Connection: close truncates client.read()
     client.print(F("GET "));
     client.print(path);
@@ -86,7 +92,9 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
     
     while (client.connected() || client.available()) {
       if ((millis() - lost_do) > lostTest) {
+        #ifdef SERIAL_LOGGING
         Serial.println(F("[HTTPS] lost in client with a timeout"));
+        #endif
         success = false;
         break;
       }
@@ -112,6 +120,10 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
       if (isBody && statusCode == 200) {
         parser.parse(c);
       }
+      // The connection stays open, so stop at the end of the data or on an error
+      if (complete || currentTide >= maxTides || (statusPosition >= 12 && statusCode != 200)) {
+        break;
+      }
       // give WiFi and TCP/IP libraries a chance to handle pending events
       yield();
     }
@@ -121,12 +133,16 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
     parser.reset();
 
     if (statusCode != 200 || !(currentTide > 0)) {
+      #ifdef SERIAL_LOGGING
       Serial.print(F("[HTTPS] incomplete response, status "));
       Serial.println(statusCode);
+      #endif
       success = false;
     }
   } else {
+    #ifdef SERIAL_LOGGING
     Serial.println(F("[HTTPS] failed to connect to host"));
+    #endif
     success = false;
   }
   this->data = nullptr;
@@ -136,7 +152,9 @@ bool CanadianHydrograpicTidesHiLo::doUpdate(CanadianHydrograpicTidesHiLoData *da
 void CanadianHydrograpicTidesHiLo::parseEventDateTime(CanadianHydrograpicTidesHiLoData *data, uint8_t index) {
   // expected format: 2025-12-27T12:00:00Z
   if (strlen(data[index].eventDate) < 20) {
+    #ifdef SERIAL_LOGGING
     Serial.println(F("Failed to parse eventDate"));
+    #endif
     return;
   }
   data[index].year = atoi(data[index].eventDate);
@@ -147,11 +165,15 @@ void CanadianHydrograpicTidesHiLo::parseEventDateTime(CanadianHydrograpicTidesHi
 }
 
 void CanadianHydrograpicTidesHiLo::whitespace(char c) {
+  #ifdef SERIAL_LOGGING
   Serial.println(F("whitespace"));
+  #endif
 }
 
 void CanadianHydrograpicTidesHiLo::startDocument() {
+  #ifdef SERIAL_LOGGING
   Serial.println(F("start of document"));
+  #endif
 }
 
 void CanadianHydrograpicTidesHiLo::key(String key) {
@@ -196,7 +218,10 @@ void CanadianHydrograpicTidesHiLo::endObject() {
 }
 
 void CanadianHydrograpicTidesHiLo::endDocument() {
+  complete = true;
+  #ifdef SERIAL_LOGGING
   Serial.println(F("end of document"));
+  #endif
 }
 
 void CanadianHydrograpicTidesHiLo::startArray() {

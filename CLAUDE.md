@@ -66,6 +66,11 @@ and frame callbacks draw from those structs. Frames redraw only when the carouse
   until done with a timeout. The ThingSpeak library does wait, and fails with -304, so it is not used.
 - GFX Library 1.4.6 to 1.7.0 read font offsets from RAM instead of flash on AVR, so text is misplaced or
   wraps. The `pgm_read_sbyte` flag in `platformio.ini` fixes it: keep it in every AVR environment.
+- Requests use keep-alive, so the server does not close the connection. The JSON clients stop when the
+  document is complete or the status is not 200; the 100 x 25 ms wait is only for replies that stall.
+- Log only inside `#ifdef SERIAL_LOGGING`, in the libraries too, and never log a query string: it contains
+  the API key.
+- Pass a local list to `WiFi.scanNetworks()`. Without one, the library keeps its own in RAM all the time.
 - RAM is tight. Keep strings in flash (`F()`, `PSTR`, `PROGMEM`), avoid new `String` copies, and
   compare RAM/flash figures from `pio run` before and after a change.
 - Use `snprintf`/`strlcpy` for anything that comes from the network.
@@ -88,8 +93,8 @@ Size on 2026-12-29, without serial logging:
 
 | | RAM (of 8192) | Flash (of 253952) |
 |---|---|---|
-| `mega_nt35510` | 3732 | 101528 |
-| `mega_ili9488` | 4393 | 108548 |
+| `mega_nt35510` | 3436 | 100818 |
+| `mega_ili9488` | 3992 | 106828 |
 
 ## Phase 1: bugs
 
@@ -121,16 +126,12 @@ Atlantic. A mid-afternoon entry would need a different hour per time zone.
 - [ ] **One fetch function inside `lib/OpenWeatherMap`.** Its clients copy the same `doUpdate()` loop. Keep
       the status check, stop at `Content-Length`, handle chunked replies and bound the time. The tides
       library keeps its own copy, so that the libraries stay independent.
-- [ ] **Remove the idle wait.** Requests use keep-alive and then poll 100 times at 25 ms, adding about
-      2.5 s each.
 - [ ] **Less blocking.** With defaults, `connectWiFi()` can block for about 6 minutes at boot, and about
       40 s per reconnect, with touch dead. Make it a state machine polled from `loop()`.
 - [ ] **Group each data source** (data, flag, interval, last attempt, status) in one struct, replacing
       the parallel globals and repeated blocks in `main.cpp`.
 - [ ] **Layout structs per display** to replace duplicated `#ifdef` layouts, then add NT35510 tides.
 - [ ] **Move calibration offsets** from `ApplicationSensor.cpp` into `UserSettings.h`, per location.
-- [ ] **Library logging** ignores `SERIAL_LOGGING` and prints URLs containing the API key. Use one log
-      macro and redact keys.
 - [ ] **Remove unused code:** the `OneCall` client (never instantiated, targets the retired 2.5
       endpoint), `Icons/` (1.5 MB, not included by the firmware), Teko and CalibriLight fonts, and the
       `TFT_Touch` path. This mostly helps clarity; the linker probably drops most of it already.

@@ -83,6 +83,7 @@ class OpenWeatherMapForecast : public JsonListener {
     String currentKey;
     String currentParent;
     OpenWeatherMapForecastData *data;
+    bool complete = false;
     uint8_t weatherItemCounter = 0;
     uint8_t maxDays = 4;
     uint8_t maxForecasts;

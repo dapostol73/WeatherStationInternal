@@ -50,6 +50,7 @@ class CanadianHydrograpicTidesHiLo : public JsonListener {
     String currentKey;
     String currentParent;
     CanadianHydrograpicTidesHiLoData *data;
+    bool complete = false;
     uint8_t maxTides;
     uint8_t currentTide;
 

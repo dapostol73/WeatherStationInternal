@@ -74,7 +74,9 @@ int NetworkManager::scanSettingsID(ApplicationSettings* appSettings, uint16_t nu
 		return id;
 	}
 
-	int8_t numNetworks = WiFi.scanNetworks();
+	// Only needed here, the list inside the library would use RAM all the time
+	WiFiApData accessPoints[SCAN_MAX_RESULTS];
+	int8_t numNetworks = WiFi.scanNetworks(accessPoints, SCAN_MAX_RESULTS);
 	#ifdef SERIAL_LOGGING
 	Serial.print(F("Number of networks found: "));
 	Serial.println(numNetworks);
@@ -83,7 +85,7 @@ int NetworkManager::scanSettingsID(ApplicationSettings* appSettings, uint16_t nu
 	if (numNetworks == 0)
 	{
 		delay(2500);
-		numNetworks = WiFi.scanNetworks();
+		numNetworks = WiFi.scanNetworks(accessPoints, SCAN_MAX_RESULTS);
 	}
 
 	for (uint8_t i=0; i<numNetworks; i++)
@@ -126,13 +128,14 @@ int NetworkManager::scanSettingsID(ApplicationSettings* appSettings, uint16_t nu
 }
 
 /// @brief Scan for the access point with the best signal, when several share the same SSID.
-///        The library only keeps the 6 strongest results of all networks in range.
+///        Only looks at the SCAN_MAX_RESULTS strongest of all networks in range.
 /// @param ssid network to look for
 /// @param bssid 6 bytes, set to the address of the access point
 /// @return true if the network was found
 bool NetworkManager::findStrongestAccessPoint(const char* ssid, uint8_t* bssid)
 {
-	int8_t numNetworks = WiFi.scanNetworks();
+	WiFiApData accessPoints[SCAN_MAX_RESULTS];
+	int8_t numNetworks = WiFi.scanNetworks(accessPoints, SCAN_MAX_RESULTS);
 	int8_t strongest = -1;
 	for (int8_t i=0; i<numNetworks; i++)
 	{

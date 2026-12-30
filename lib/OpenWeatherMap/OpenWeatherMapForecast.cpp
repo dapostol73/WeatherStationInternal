@@ -61,13 +61,17 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
   unsigned long lost_do = millis();
   this->weatherItemCounter = 0;
   this->currentForecast = 0;
+  this->complete = false;
   this->data = data;
   this->data->isMetric = isMetric();
   JsonStreamingParser parser;
   parser.setListener(this);
-  char connectInfo[196] = "";
-	sprintf(connectInfo, "[HTTP] Requesting resource at http://%s:%u%s\n", host.c_str(), port, path.c_str());
-	Serial.println(connectInfo);
+  // Leave out the query, it contains the API key
+  #ifdef SERIAL_LOGGING
+  Serial.print(F("[HTTP] Requesting resource at http://"));
+  Serial.print(host);
+  Serial.println(path.substring(0, path.indexOf('?')));
+  #endif
 
   WiFiClient client;
   if(client.connect(host.c_str(), port)) {
@@ -76,7 +80,9 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
     uint16_t statusCode = 0;
     uint8_t eof = 0;
     char c;
+    #ifdef SERIAL_LOGGING
     Serial.println(F("[HTTP] connected, now GETting data"));
+    #endif
     // TODO: Figure out why Connection: close truncates client.read()
     client.print(F("GET "));
     client.print(path);
@@ -88,7 +94,9 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
     
     while (client.connected() || client.available()) {
       if ((millis() - lost_do) > lostTest) {
+        #ifdef SERIAL_LOGGING
         Serial.println(F("[HTTP] lost in client with a timeout"));
+        #endif
         success = false;
         break;
       }
@@ -113,6 +121,10 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
       if (isBody && statusCode == 200) {
         parser.parse(c);
       }
+      // The connection stays open, so stop at the end of the data or on an error
+      if (complete || currentForecast >= maxForecasts || (statusPosition >= 12 && statusCode != 200)) {
+        break;
+      }
       // give WiFi and TCP/IP libraries a chance to handle pending events
       yield();
     }
@@ -122,12 +134,16 @@ bool OpenWeatherMapForecast::doUpdate(OpenWeatherMapForecastData *data, String p
     parser.reset();
 
     if (statusCode != 200 || !(currentForecast >= maxForecasts)) {
+      #ifdef SERIAL_LOGGING
       Serial.print(F("[HTTP] incomplete response, status "));
       Serial.println(statusCode);
+      #endif
       success = false;
     }
   } else {
+    #ifdef SERIAL_LOGGING
     Serial.println(F("[HTTP] failed to connect to host"));
+    #endif
     success = false;
   }
   this->data = nullptr;
@@ -150,11 +166,15 @@ String OpenWeatherMapForecast::toPascalCase(String value) {
 }
 
 void OpenWeatherMapForecast::whitespace(char c) {
+  #ifdef SERIAL_LOGGING
   Serial.println(F("whitespace"));
+  #endif
 }
 
 void OpenWeatherMapForecast::startDocument() {
+  #ifdef SERIAL_LOGGING
   Serial.println(F("start of document"));
+  #endif
 }
 
 void OpenWeatherMapForecast::key(String key) {
@@ -288,7 +308,10 @@ void OpenWeatherMapForecast::endObject() {
 }
 
 void OpenWeatherMapForecast::endDocument() {
+  complete = true;
+  #ifdef SERIAL_LOGGING
   Serial.println(F("end of document"));
+  #endif
 }
 
 void OpenWeatherMapForecast::startArray() {

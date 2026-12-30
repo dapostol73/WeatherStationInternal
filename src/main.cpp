@@ -499,7 +499,6 @@ bool updateData()
 
 	lastUpdated = now();
 	displayWeather.drawProgress(100, F("Updating done!"));
-	delay(1000);
 	return success;
 }
 

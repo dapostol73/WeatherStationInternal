@@ -26,16 +26,21 @@ bool HTTPTimeClient::forceUpdate() {
 
     WiFiClient client;
     if (!client.connect(server, port)) {
+        #ifdef SERIAL_LOGGING
         Serial.println(F("Connection failed"));
+        #endif
         return false;
     }
 
-    char connectInfo[96] = "";
-    sprintf(connectInfo, "[HTTP] Requesting resource at http://%s:%u/generate_204\n", server, port);
-	Serial.println(connectInfo);
+    #ifdef SERIAL_LOGGING
+    Serial.print(F("[HTTP] Requesting time from "));
+    Serial.println(server);
+    #endif
 
     // Send HTTP GET request
+    #ifdef SERIAL_LOGGING
     Serial.println(F("[HTTP] connected, now GETting data"));
+    #endif
     // TODO: Figure out why Connection: close truncates client.read()
     client.println(F("GET /generate_204 HTTP/1.1"));
     client.print(F("Host: "));
@@ -47,7 +52,9 @@ bool HTTPTimeClient::forceUpdate() {
     unsigned long start = millis();
     while (!client.available() && (millis() - start < 5000)) delay(10);
     if (!client.available()) {
+        #ifdef SERIAL_LOGGING
         Serial.println(F("No response from server"));
+        #endif
         client.stop();
         return false;
     }
@@ -67,7 +74,9 @@ bool HTTPTimeClient::forceUpdate() {
         return true;
     } else {
         // keep the last good time, it is still advancing
+        #ifdef SERIAL_LOGGING
         Serial.println(F("Failed to parse time"));
+        #endif
         return false;
     }
 }

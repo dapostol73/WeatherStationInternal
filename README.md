@@ -149,8 +149,8 @@ yours with a thermometer and adjust the `*_TEMPOFFSET` and `*_HMDOFFSET` values 
 
 ## Troubleshooting
 
-Turn on `SERIAL_LOGGING`, upload, and run `pio device monitor`. The log includes your OpenWeatherMap key,
-so remove it before sharing.
+Turn on `SERIAL_LOGGING`, upload, and run `pio device monitor`. The log includes your WiFi
+name, nearby networks and MAC address, but no passwords or keys.
 
 | Problem | Try |
 |---|---|
