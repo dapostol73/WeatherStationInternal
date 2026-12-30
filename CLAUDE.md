@@ -64,6 +64,8 @@ and frame callbacks draw from those structs. Frames redraw only when the carouse
 - On AVR, `int` is 16 bits and `long` is 32. Widen before multiplying.
 - WiFiEspAT `available()` only counts the current 64 byte piece. Never wait for it to reach a length; read
   until done with a timeout. The ThingSpeak library does wait, and fails with -304, so it is not used.
+- GFX Library 1.4.6 to 1.7.0 read font offsets from RAM instead of flash on AVR, so text is misplaced or
+  wraps. The `pgm_read_sbyte` flag in `platformio.ini` fixes it: keep it in every AVR environment.
 - RAM is tight. Keep strings in flash (`F()`, `PSTR`, `PROGMEM`), avoid new `String` copies, and
   compare RAM/flash figures from `pio run` before and after a change.
 - Use `snprintf`/`strlcpy` for anything that comes from the network.
@@ -86,8 +88,8 @@ Size on 2026-12-29, without serial logging:
 
 | | RAM (of 8192) | Flash (of 253952) |
 |---|---|---|
-| `mega_nt35510` | 3728 | 101376 |
-| `mega_ili9488` | 4389 | 108340 |
+| `mega_nt35510` | 3732 | 101528 |
+| `mega_ili9488` | 4393 | 108548 |
 
 ## Phase 1: bugs
 
