@@ -135,21 +135,10 @@ Atlantic. A mid-afternoon entry would need a different hour per time zone.
 
 ## Phase 4: README
 
-Rewrite in this order:
-1. What it is, with a photo of each display version.
-2. Parts list and wiring: Mega, display, touch pins (44, 50-53), sensor, ESP8266 on `Serial3`.
-3. The two builds, using the table above, and which ESP firmware each needs.
-4. ESP8266 flashing steps, including the one-time `RESET_ESPAT_MODULE` option.
-5. Quick start: install PlatformIO, copy `UserSettings.Example.h`, get OpenWeatherMap / ThingSpeak /
-   tide station IDs, set the COM port, build, upload.
-6. Build flag reference with the allowed combinations.
-7. Using it: touch zones (left, right, top centre) and the E/C/H/F status letters.
-8. Troubleshooting, running tests, licence and credits.
-
-Fix while there: it implies `HTTPTimeClient` replaced NTP everywhere (the default build uses NTP), and
-its `build_flags = -D SERIAL_LOGGING` line would replace the required flags if pasted in as is.
+Rewritten on 2026-12-29. Keep it in step with pins, build flags, intervals and log messages.
+- [ ] Add a photo of each display version.
 
 ## Suggested order
 
-Device checks, then the README, JSON client tests and CI, the shared fetch function, and the remaining
+Device checks, then JSON client tests and CI, the shared fetch function, and the remaining
 refactors last.
